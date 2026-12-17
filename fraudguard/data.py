@@ -85,12 +85,15 @@ def validate_dataset(df: pd.DataFrame, target: str, min_per_class: int = 10) -> 
     return clean, summary
 
 
-def make_synthetic_transactions(n_rows: int = 20_000, fraud_rate: float = 0.005, seed: int = 42) -> pd.DataFrame:
+def make_synthetic_transactions(
+    n_rows: int = 20_000, fraud_rate: float = 0.005, seed: int = 42, class_sep: float = 1.2
+) -> pd.DataFrame:
     """Synthetic data with the same schema as the Kaggle ULB credit card dataset.
 
     V1..V28 stand in for the PCA components of the real data; Time and Amount
     are drawn from plausible distributions. Fraud is rare (default 0.5%), which
-    keeps the class-imbalance problem realistic. It is NOT real transaction data.
+    keeps the class-imbalance problem realistic. ``class_sep`` controls how
+    separable fraud is (higher is easier). It is NOT real transaction data.
     """
     rng = np.random.default_rng(seed)
     X, y = make_classification(
@@ -101,7 +104,7 @@ def make_synthetic_transactions(n_rows: int = 20_000, fraud_rate: float = 0.005,
         n_clusters_per_class=2,
         weights=[1 - fraud_rate],
         flip_y=0.001,
-        class_sep=1.2,
+        class_sep=class_sep,
         random_state=seed,
     )
     df = pd.DataFrame(X, columns=[f"V{i}" for i in range(1, 29)])

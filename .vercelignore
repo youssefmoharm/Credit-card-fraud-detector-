@@ -1,0 +1,8 @@
+tests/
+legacy/
+docs/
+streamlit_app.py
+.streamlit/
+requirements-dev.txt
+requirements-streamlit.txt
+*.pdf
