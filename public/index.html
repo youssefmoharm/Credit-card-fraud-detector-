@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FraudGuard · fraud detection that doesn't hide behind accuracy</title>
+  <meta name="description" content="Train fraud models on imbalanced transactions, move the decision threshold, and score single transactions.">
+  <meta name="theme-color" content="#f4f1ea">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap masthead-row">
+      <div class="logo">Fraud<span>Guard</span></div>
+      <nav class="links">
+        <a href="#threshold">Threshold</a>
+        <a href="#score">Score a transaction</a>
+        <a href="https://github.com/youssefmoharm/Credit-card-fraud-detector-">Source</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="intro">
+      <h1>Fraud is rare.<br>A model that never flags anything is <em id="naiveAcc">99.5%</em> accurate.</h1>
+      <p class="lede">So this demo ignores accuracy. It trains three models on transactions where fraud is a sliver of the data, tests them on rows they never saw at the real fraud rate, and lets you choose how many false alarms you'll accept to catch more fraud.</p>
+      <p class="note">Data is synthetic, with the same 30 columns as the public ULB credit card dataset (Time, Amount and 28 anonymised components V1 to V28).</p>
+    </section>
+
+    <section class="controls card" aria-labelledby="setup-h">
+      <h2 id="setup-h" class="kicker">Training setup</h2>
+      <div class="control-row">
+        <fieldset class="seg" id="balancing">
+          <legend>Class balancing on training rows</legend>
+          <label><input type="radio" name="bal" value="undersample" checked><span>Undersample</span></label>
+          <label><input type="radio" name="bal" value="smote"><span>SMOTE</span></label>
+          <label><input type="radio" name="bal" value="none"><span>None</span></label>
+        </fieldset>
+        <fieldset class="seg" id="fraudRate">
+          <legend>Fraud rate in the data</legend>
+          <label><input type="radio" name="rate" value="0.002"><span>0.2%</span></label>
+          <label><input type="radio" name="rate" value="0.005" checked><span>0.5%</span></label>
+          <label><input type="radio" name="rate" value="0.01"><span>1%</span></label>
+          <label><input type="radio" name="rate" value="0.02"><span>2%</span></label>
+        </fieldset>
+        <p class="train-status" id="trainStatus" role="status" aria-live="polite">Training…</p>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="models-h">
+      <div class="card-head">
+        <h2 id="models-h" class="kicker">Held-out test results</h2>
+        <p class="meta" id="testMeta"></p>
+      </div>
+      <div class="table-scroll">
+        <table class="models">
+          <thead>
+            <tr><th scope="col">Model</th><th scope="col" title="Area under the precision-recall curve. The no-skill baseline equals the fraud rate.">PR AUC</th><th scope="col">ROC AUC</th><th scope="col">Precision</th><th scope="col">Recall</th><th scope="col">F1</th></tr>
+          </thead>
+          <tbody id="modelRows"></tbody>
+        </table>
+      </div>
+      <p class="meta">Precision, recall and F1 above use a 0.5 cut-off. PR AUC is the number to compare: a model that guesses scores the fraud rate (<span id="baseline">0.005</span>).</p>
+    </section>
+
+    <section id="threshold" class="card split" aria-labelledby="thr-h">
+      <div>
+        <h2 id="thr-h" class="kicker">Move the threshold · <span id="bestName">best model</span></h2>
+        <label class="slider-label" for="thr">Flag a transaction when fraud probability is at least <strong id="thrVal">0.50</strong></label>
+        <input id="thr" type="range" min="0.01" max="0.99" step="0.01" value="0.5">
+        <div class="confusion" role="table" aria-label="Confusion matrix at this threshold">
+          <div class="cm-cell cm-head" role="columnheader"></div>
+          <div class="cm-cell cm-head" role="columnheader">Flagged</div>
+          <div class="cm-cell cm-head" role="columnheader">Passed</div>
+          <div class="cm-cell cm-head" role="rowheader">Fraud</div>
+          <div class="cm-cell good" role="cell"><b id="tp">–</b><span>caught</span></div>
+          <div class="cm-cell bad" role="cell"><b id="fn">–</b><span>missed</span></div>
+          <div class="cm-cell cm-head" role="rowheader">Legit</div>
+          <div class="cm-cell warn" role="cell"><b id="fp">–</b><span>false alarms</span></div>
+          <div class="cm-cell" role="cell"><b id="tn">–</b><span>cleared</span></div>
+        </div>
+        <dl class="figures">
+          <div><dt>Recall</dt><dd id="recall">–</dd></div>
+          <div><dt>Precision</dt><dd id="precision">–</dd></div>
+          <div><dt>Alarms per real fraud</dt><dd id="alarmRatio">–</dd></div>
+        </dl>
+      </div>
+      <figure class="chart">
+        <svg id="prChart" viewBox="0 0 420 320" role="img" aria-label="Precision-recall curves for each model, with the current threshold marked"></svg>
+        <figcaption id="legend" class="legend"></figcaption>
+      </figure>
+    </section>
+
+    <section id="score" class="card split" aria-labelledby="score-h">
+      <div>
+        <h2 id="score-h" class="kicker">Score a transaction</h2>
+        <p class="meta">Start from a real test row, then change the amount or the strongest features and score it again.</p>
+        <div class="examples" id="examples" role="listbox" aria-label="Example transactions"></div>
+        <div class="edit" id="editor"></div>
+        <button class="btn" id="scoreBtn" type="button" disabled>Score transaction</button>
+      </div>
+      <div class="verdict" id="verdict" aria-live="polite">
+        <div class="stamp" id="stamp" hidden></div>
+        <div class="bars" id="bars"><p class="meta">Pick an example to score.</p></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="imp-h">
+      <h2 id="imp-h" class="kicker">What the Random Forest looks at</h2>
+      <div class="importance" id="importance"></div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Built with scikit-learn and imbalanced-learn. Scaling and resampling are fitted on training rows only, inside one pipeline, so nothing about the test rows leaks into training. <a href="https://github.com/youssefmoharm/Credit-card-fraud-detector-">Read the code</a>.</p>
+  </footer>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
