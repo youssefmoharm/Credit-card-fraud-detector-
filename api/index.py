@@ -1,13 +1,13 @@
 """HTTP API for the FraudGuard web demo (deployed as a Vercel Python function).
 
-The model is trained once per cold start on synthetic transactions that share
-the Kaggle schema, using the same imbalance-aware pipeline as the Streamlit
-app: split first, then scale and rebalance inside the pipeline on training
-rows only, and evaluate on a test split that keeps the real fraud rate.
+By default it serves the stored results of scripts/train_real.py: models trained
+and tested on the real Kaggle transactions. With data=synthetic it trains live on
+generated rows instead, using the same pipeline as the Streamlit app: split first,
+then scale and rebalance on training rows only, and test at the original fraud rate.
 
-GET  /api/model                      metrics, curves, test scores, examples
-POST /api/train    {balancing, fraud_rate}   retrain with other settings
-POST /api/predict  {features: {...}, balancing?}  fraud probability per model
+GET  /api/model    ?data=real|synthetic&balancing=&fraud_rate=   metrics, curves, test scores, examples
+POST /api/train    {balancing, fraud_rate}   train on synthetic rows
+POST /api/predict  {features: {...}, data?, balancing?, fraud_rate?}   fraud probability per model
 GET  /api/health
 """
 from __future__ import annotations
@@ -22,13 +22,15 @@ import numpy as np
 from flask import Flask, jsonify, request, send_from_directory
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from fraudguard import real_model  # noqa: E402
 from fraudguard.data import make_synthetic_transactions  # noqa: E402
-from fraudguard.pipeline import TrainingConfig, predict_one, train_and_evaluate  # noqa: E402
+from fraudguard.pipeline import MODEL_NAMES, TrainingConfig, pr_points, predict_one, train_and_evaluate  # noqa: E402
 
 TARGET = "Class"
 ROWS = 20_000
 CLASS_SEP = 2.0  # about as separable as the real ULB data (PR AUC around 0.85 to 0.9)
-MODELS = ("Logistic Regression", "Random Forest", "K-Nearest Neighbors")
+MODELS = MODEL_NAMES
+DATA = ("real", "synthetic")
 BALANCING = ("undersample", "smote", "none")
 FRAUD_RATES = (0.002, 0.005, 0.01, 0.02)
 PUBLIC_DIR = os.path.join(os.path.dirname(__file__), "..", "public")
@@ -67,14 +69,11 @@ def trained(balancing: str, fraud_rate: float):
         for lbl, frame in ((1, fraud_rows), (0, legit_rows))
         for _, row in frame.iterrows()
     ]
-    rf = run.results.get("Random Forest")
-    importance = (
-        [[k, round(float(v), 4)] for k, v in rf.feature_importance.head(10).items()]
-        if rf is not None and rf.feature_importance is not None
-        else []
-    )
+    # Not every model has importances, so fall back to the Random Forest.
+    source = best if best.feature_importance is not None else run.results["Random Forest"]
+    importance = [[k, round(float(v), 4)] for k, v in source.feature_importance.head(10).items()]
     payload = {
-        "settings": {"balancing": balancing, "fraud_rate": fraud_rate, "rows": ROWS},
+        "settings": {"data": "synthetic", "balancing": balancing, "fraud_rate": fraud_rate, "rows": ROWS},
         "test_rows": run.test_rows,
         "test_fraud": run.test_fraud,
         "features": run.features,
@@ -84,7 +83,7 @@ def trained(balancing: str, fraud_rate: float):
                 "name": r.name,
                 "metrics": {k: round(float(v), 4) for k, v in r.metrics.items()},
                 "confusion": r.confusion.tolist(),
-                "pr": _downsample_curve(*r.pr),
+                "pr": pr_points(*r.pr),
                 "roc": _downsample_curve(*r.roc),
             }
             for r in run.results.values()
@@ -94,6 +93,7 @@ def trained(balancing: str, fraud_rate: float):
             "p": [round(float(s), 4) for s in scores],
         },
         "importance": importance,
+        "importance_model": source.name,
         "examples": examples,
         "train_seconds": round(time.perf_counter() - started, 2),
     }
@@ -113,6 +113,13 @@ def _settings(data: dict) -> tuple[str, float]:
     return balancing, fraud_rate
 
 
+def _data(data: dict) -> str:
+    source = data.get("data", "real")
+    if source not in DATA:
+        raise ValueError(f"data must be one of {', '.join(DATA)}")
+    return source
+
+
 def _get(balancing: str, fraud_rate: float):
     with _lock:
         return trained(balancing, fraud_rate)
@@ -126,9 +133,12 @@ def health():
 @app.get("/api/model")
 def model():
     try:
+        source = _data(request.args)
         balancing, fraud_rate = _settings(request.args)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+    if source == "real":
+        return jsonify(real_model.payload())
     return jsonify(_get(balancing, fraud_rate)[1])
 
 
@@ -145,22 +155,26 @@ def train():
 def predict():
     data = request.get_json(silent=True) or {}
     try:
+        source = _data(data)
         balancing, fraud_rate = _settings(data)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    run, _ = _get(balancing, fraud_rate)
+    run = None if source == "real" else _get(balancing, fraud_rate)[0]
+    features = real_model.results()["features"] if run is None else run.features
     raw = data.get("features")
     if not isinstance(raw, dict):
         return jsonify({"error": "features must be an object of feature name to number"}), 400
-    missing = [f for f in run.features if f not in raw]
+    missing = [f for f in features if f not in raw]
     if missing:
         return jsonify({"error": f"Missing features: {', '.join(missing[:5])}"}), 400
     try:
-        row = {f: float(raw[f]) for f in run.features}
+        row = {f: float(raw[f]) for f in features}
     except (TypeError, ValueError):
         return jsonify({"error": "Every feature must be a number"}), 400
     if not all(np.isfinite(v) for v in row.values()):
         return jsonify({"error": "Every feature must be a finite number"}), 400
+    if run is None:
+        return jsonify({"probabilities": {real_model.results()["best"]: round(real_model.predict(row), 4)}})
     return jsonify({
         "probabilities": {
             name: round(predict_one(result, row, run.features), 4)

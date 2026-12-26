@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from fraudguard.data import make_synthetic_transactions
-from fraudguard.pipeline import TrainingConfig, predict_one, train_and_evaluate
+from fraudguard.pipeline import MODEL_NAMES, TrainingConfig, pr_points, predict_one, train_and_evaluate
 
 
 @pytest.fixture(scope="module")
@@ -22,7 +22,7 @@ def test_test_set_keeps_real_class_ratio(run, data):
 
 
 def test_all_models_trained_with_sane_metrics(run):
-    assert set(run.results) == {"Logistic Regression", "Random Forest", "K-Nearest Neighbors"}
+    assert set(run.results) == set(MODEL_NAMES)
     for res in run.results.values():
         for value in res.metrics.values():
             assert 0.0 <= value <= 1.0
@@ -35,7 +35,7 @@ def test_models_beat_no_skill_baseline(run):
     assert run.best().metrics["ROC AUC"] > 0.75
 
 
-def test_feature_importance_only_for_forest(run):
+def test_feature_importance_only_for_tree_models(run):
     # Regression: the old plot checked hasattr(dict, ...) and never showed importances.
     assert run.results["Random Forest"].feature_importance is not None
     assert run.results["Logistic Regression"].feature_importance is None
@@ -65,3 +65,10 @@ def test_predict_one(run, data):
     prob = predict_one(run.best(), row, features)
     assert 0.0 <= prob <= 1.0
     assert np.isfinite(prob)
+
+
+def test_pr_points_keep_the_shape_of_the_curve(run):
+    recall, precision = run.best().pr
+    points = pr_points(recall, precision)
+    assert {r for r, _ in points} == {round(float(r), 4) for r in recall}
+    assert len(points) <= 2 * (run.test_fraud + 1)

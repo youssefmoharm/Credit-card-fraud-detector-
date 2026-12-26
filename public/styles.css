@@ -161,3 +161,6 @@ input[type="range"] { width: 100%; accent-color: var(--red); margin: 0 0 18px; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }
 }
+
+.models td small { color: var(--muted); font-size: 12px; margin-left: 4px; }
+[hidden] { display: none !important; }
