@@ -2,8 +2,9 @@
 // lets the user move the decision threshold, and scores single transactions.
 (() => {
   const $ = (id) => document.getElementById(id);
-  const COLORS = { "Random Forest": "#c8312b", "Logistic Regression": "#1a1a17", "K-Nearest Neighbors": "#a76a12" };
-  const SHORT = { "Random Forest": "Random Forest", "Logistic Regression": "Logistic reg.", "K-Nearest Neighbors": "k-NN" };
+  const COLORS = { "Random Forest": "#c8312b", "Logistic Regression": "#1a1a17", "K-Nearest Neighbors": "#a76a12", "XGBoost": "#2f6f4f" };
+  const SHORT = { "Random Forest": "Random Forest", "Logistic Regression": "Logistic reg.", "K-Nearest Neighbors": "k-NN", "XGBoost": "XGBoost" };
+  const BALANCE = { none: "no balancing", undersample: "undersampled", smote: "SMOTE" };
   const fmt = (x, d = 3) => (x == null || Number.isNaN(x) ? "–" : x.toFixed(d));
   const pct = (x) => `${(x * 100).toFixed(x < 0.01 ? 2 : 1)}%`;
 
@@ -12,7 +13,12 @@
   let edited = null;         // feature values being edited
   let requestId = 0;
 
+  const isReal = () => model.settings.data === "real";
+  // The Kaggle file doesn't state a currency, so real amounts carry no symbol.
+  const money = (v, d) => `${isReal() ? "" : "$"}${v.toFixed(d)}`;
+
   const settings = () => ({
+    data: document.querySelector('input[name="data"]:checked').value,
     balancing: document.querySelector('input[name="bal"]:checked').value,
     fraud_rate: parseFloat(document.querySelector('input[name="rate"]:checked').value),
   });
@@ -21,19 +27,23 @@
     const id = ++requestId;
     const s = settings();
     const status = $("trainStatus");
-    status.textContent = s.balancing === "smote" ? "Training with SMOTE (a few seconds)…" : "Training…";
+    const real = s.data === "real";
+    $("balancing").hidden = $("fraudRate").hidden = real;
+    status.textContent = real ? "Loading results…" : s.balancing === "smote" ? "Training with SMOTE (a few seconds)…" : "Training…";
     status.classList.add("busy");
     document.body.classList.add("is-busy");
     try {
-      const res = await fetch(`/api/model?balancing=${s.balancing}&fraud_rate=${s.fraud_rate}`);
+      const res = await fetch(`/api/model?data=${s.data}&balancing=${s.balancing}&fraud_rate=${s.fraud_rate}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Server returned ${res.status}`);
       if (id !== requestId) return; // a newer request superseded this one
       model = data;
       render();
-      status.textContent = `Trained 3 models on ${data.settings.rows.toLocaleString()} rows in ${data.train_seconds}s`;
+      status.textContent = real
+        ? `${data.models.length} models, trained offline on the Kaggle dataset of ${data.settings.rows.toLocaleString()} transactions`
+        : `Trained ${data.models.length} models on ${data.settings.rows.toLocaleString()} rows in ${data.train_seconds}s`;
     } catch (err) {
-      if (id === requestId) status.textContent = `Could not train: ${err.message}`;
+      if (id === requestId) status.textContent = `Could not load: ${err.message}`;
     } finally {
       if (id === requestId) { status.classList.remove("busy"); document.body.classList.remove("is-busy"); }
     }
@@ -42,7 +52,15 @@
   function render() {
     const rate = model.settings.fraud_rate;
     $("naiveAcc").textContent = pct(1 - rate);
-    $("baseline").textContent = rate.toString();
+    $("baseline").textContent = +rate.toFixed(4);
+    $("dataNote").textContent = isReal()
+      ? "Data: real, anonymised card payments made in Europe over two days in September 2013 (ULB Machine Learning Group, on Kaggle). V1 to V28 are PCA components, so nobody can say what each one means."
+      : "Data: generated rows with the same 30 columns as the Kaggle dataset. Not real transactions.";
+    $("cutoffNote").textContent = isReal()
+      ? "Precision, recall and F1 use the cut-off that worked best for each model in cross-validation, before the test rows were touched."
+      : "Precision, recall and F1 use a 0.5 cut-off.";
+    $("impName").textContent = model.importance_model;
+    $("thr").value = model.settings.threshold ?? 0.5;
     $("testMeta").textContent = `${model.test_rows.toLocaleString()} test rows, ${model.test_fraud} of them fraud`;
     $("bestName").textContent = model.best;
     renderTable();
@@ -56,7 +74,7 @@
     const rows = model.models.map((m) => {
       const k = m.metrics;
       return `<tr class="${m.name === model.best ? "best" : ""}">
-        <td>${m.name}</td>
+        <td>${m.name}${m.balancing ? ` <small>${BALANCE[m.balancing]}</small>` : ""}</td>
         <td><span class="bar" style="width:${Math.round(k["PR AUC"] * 60)}px"></span>${fmt(k["PR AUC"])}</td>
         <td>${fmt(k["ROC AUC"])}</td><td>${fmt(k.Precision)}</td><td>${fmt(k.Recall)}</td><td>${fmt(k.F1)}</td>
       </tr>`;
@@ -139,9 +157,9 @@
       b.className = `ex${ex.label ? " fraud" : ""}`;
       b.setAttribute("role", "option");
       b.setAttribute("aria-selected", "false");
-      b.innerHTML = `<span class="dot" aria-hidden="true"></span>$${ex.features.Amount.toFixed(2)}`;
+      b.innerHTML = `<span class="dot" aria-hidden="true"></span>${money(ex.features.Amount, 2)}`;
       b.title = ex.label ? "A known fraud row from the test set" : "A known legitimate row from the test set";
-      b.setAttribute("aria-label", `${ex.label ? "Known fraud" : "Known legitimate"} transaction of $${ex.features.Amount.toFixed(2)}`);
+      b.setAttribute("aria-label", `${ex.label ? "Known fraud" : "Known legitimate"} transaction of ${money(ex.features.Amount, 2)}`);
       b.addEventListener("click", () => pick(i));
       box.append(b);
     });
@@ -165,11 +183,11 @@
       const max = isAmt ? Math.max(2500, Math.ceil(v * 1.5)) : Math.max(8, Math.ceil(v + 1));
       const id = `f-${f}`;
       ed.insertAdjacentHTML("beforeend",
-        `<label for="${id}">${f}</label><input id="${id}" type="range" min="${min}" max="${max}" step="${isAmt ? 1 : 0.05}" value="${v}"><output for="${id}">${isAmt ? "$" + v.toFixed(0) : v.toFixed(2)}</output>`);
+        `<label for="${id}">${f}</label><input id="${id}" type="range" min="${min}" max="${max}" step="${isAmt ? 1 : 0.05}" value="${v}"><output for="${id}">${isAmt ? money(v, 0) : v.toFixed(2)}</output>`);
       const input = $(id), out = input.nextElementSibling;
       input.addEventListener("input", () => {
         edited[f] = parseFloat(input.value);
-        out.textContent = isAmt ? `$${edited[f].toFixed(0)}` : edited[f].toFixed(2);
+        out.textContent = isAmt ? money(edited[f], 0) : edited[f].toFixed(2);
       });
       input.addEventListener("change", score);
     }
@@ -199,7 +217,8 @@
       // restart the stamp animation
       stamp.style.animation = "none"; void stamp.offsetWidth; stamp.style.animation = "";
       const truth = model.examples[selected].label ? "fraud" : "legitimate";
-      $("bars").innerHTML = model.models.map((m) => {
+      const scored = model.models.filter((m) => m.name in probs);
+      $("bars").innerHTML = scored.map((m) => {
         const p = probs[m.name];
         return `<div class="bar-row"><span>${SHORT[m.name]}${m.name === model.best ? " ★" : ""}</span>
           <div class="bar-track"><div class="bar-fill${p >= t ? " hot" : ""}" style="width:0"></div><div class="bar-thr" style="left:${t * 100}%"></div></div>
@@ -207,7 +226,7 @@
       }).join("") + `<p class="truth">The original row is ${truth}. The red tick is your threshold (${t.toFixed(2)}); the verdict uses the best model.</p>`;
       requestAnimationFrame(() => {
         document.querySelectorAll(".bar-fill").forEach((el, i) => {
-          el.style.width = `${probs[model.models[i].name] * 100}%`;
+          el.style.width = `${probs[scored[i].name] * 100}%`;
         });
       });
     } catch (err) {
@@ -227,6 +246,6 @@
   $("thr").addEventListener("input", updateThreshold);
   $("thr").addEventListener("change", () => { if (edited) score(); });
   $("scoreBtn").addEventListener("click", score);
-  document.querySelectorAll('input[name="bal"], input[name="rate"]').forEach((el) => el.addEventListener("change", load));
+  document.querySelectorAll('input[name="data"], input[name="bal"], input[name="rate"]').forEach((el) => el.addEventListener("change", load));
   load();
 })();
