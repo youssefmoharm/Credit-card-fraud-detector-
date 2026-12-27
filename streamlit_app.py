@@ -14,7 +14,7 @@ import seaborn as sns  # noqa: E402
 import streamlit as st  # noqa: E402
 
 from fraudguard.data import DatasetError, load_table, make_synthetic_transactions, validate_dataset  # noqa: E402
-from fraudguard.pipeline import TrainingConfig, predict_one, train_and_evaluate  # noqa: E402
+from fraudguard.pipeline import MODEL_NAMES, TrainingConfig, predict_one, train_and_evaluate  # noqa: E402
 
 MAX_UPLOAD_ROWS = 300_000  # the full Kaggle dataset is 284,807 rows
 
@@ -136,8 +136,8 @@ def page_train():
     )
     models = st.multiselect(
         "Models",
-        ["Logistic Regression", "Random Forest", "K-Nearest Neighbors"],
-        default=["Logistic Regression", "Random Forest", "K-Nearest Neighbors"],
+        list(MODEL_NAMES),
+        default=list(MODEL_NAMES),
     )
     st.caption(
         "The test set is split off first and keeps the real fraud rate. Scaling and balancing are fitted on the "
@@ -203,7 +203,7 @@ def page_evaluate():
         st.dataframe(pd.DataFrame(res.report).T.round(3), use_container_width=True)
 
     if res.feature_importance is not None:
-        st.write("**Top 10 features** (Random Forest impurity importance)")
+        st.write("**Top 10 features** (the model's own importance score)")
         st.bar_chart(res.feature_importance.head(10))
 
 

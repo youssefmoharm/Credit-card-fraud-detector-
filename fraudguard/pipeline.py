@@ -31,15 +31,17 @@ from sklearn.metrics import (
 from sklearn.model_selection import train_test_split
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.preprocessing import StandardScaler
+from xgboost import XGBClassifier
 
 Balancing = Literal["none", "undersample", "smote"]
+MODEL_NAMES = ("Logistic Regression", "Random Forest", "K-Nearest Neighbors", "XGBoost")
 
 
 @dataclass
 class TrainingConfig:
     test_size: float = 0.2
     balancing: Balancing = "undersample"
-    models: tuple[str, ...] = ("Logistic Regression", "Random Forest", "K-Nearest Neighbors")
+    models: tuple[str, ...] = MODEL_NAMES
     random_state: int = 42
 
 
@@ -78,6 +80,10 @@ def _estimator(name: str, random_state: int):
         return RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=random_state)
     if name == "K-Nearest Neighbors":
         return KNeighborsClassifier(n_neighbors=5)
+    if name == "XGBoost":
+        return XGBClassifier(
+            n_estimators=400, learning_rate=0.05, max_depth=6, subsample=0.8, colsample_bytree=0.8, random_state=random_state
+        )
     raise ValueError(f"Unknown model: {name}")
 
 
@@ -138,6 +144,19 @@ def train_and_evaluate(df: pd.DataFrame, target: str, config: TrainingConfig | N
         )
         run.results[name] = ModelResult(name=name, pipeline=pipe, feature_importance=importance, **out)
     return run
+
+
+def pr_points(recall: np.ndarray, precision: np.ndarray) -> list[list[float]]:
+    """The precision-recall curve without its redundant points, for plotting.
+
+    Most thresholds sit at near-zero precision, so taking every n-th point would cut
+    straight through the interesting part. Keep the ends of each recall step instead.
+    """
+    points = []
+    for r in np.unique(recall)[::-1]:
+        at = precision[recall == r]
+        points += [[round(float(r), 4), round(float(v), 4)] for v in dict.fromkeys((at.min(), at.max()))]
+    return points
 
 
 def predict_one(result: ModelResult, row: dict[str, float], features: list[str]) -> float:

@@ -26,28 +26,33 @@
 
   <main class="wrap">
     <section class="intro">
-      <h1>Fraud is rare.<br>A model that never flags anything is <em id="naiveAcc">99.5%</em> accurate.</h1>
-      <p class="lede">So this demo ignores accuracy. It trains three models on transactions where fraud is a sliver of the data, tests them on rows they never saw at the real fraud rate, and lets you choose how many false alarms you'll accept to catch more fraud.</p>
-      <p class="note">Data is synthetic, with the same 30 columns as the public ULB credit card dataset (Time, Amount and 28 anonymised components V1 to V28).</p>
+      <h1>Fraud is rare.<br>A model that never flags anything is <em id="naiveAcc">99.8%</em> accurate.</h1>
+      <p class="lede">So this demo ignores accuracy. It compares four models on real card transactions, tests them on rows they never saw at the real fraud rate, and lets you choose how many false alarms you'll accept to catch more fraud.</p>
+      <p class="note" id="dataNote"></p>
     </section>
 
     <section class="controls card" aria-labelledby="setup-h">
       <h2 id="setup-h" class="kicker">Training setup</h2>
       <div class="control-row">
-        <fieldset class="seg" id="balancing">
+        <fieldset class="seg" id="dataSource">
+          <legend>Transactions</legend>
+          <label><input type="radio" name="data" value="real" checked><span>Real (Kaggle)</span></label>
+          <label><input type="radio" name="data" value="synthetic"><span>Synthetic, train live</span></label>
+        </fieldset>
+        <fieldset class="seg" id="balancing" hidden>
           <legend>Class balancing on training rows</legend>
           <label><input type="radio" name="bal" value="undersample" checked><span>Undersample</span></label>
           <label><input type="radio" name="bal" value="smote"><span>SMOTE</span></label>
           <label><input type="radio" name="bal" value="none"><span>None</span></label>
         </fieldset>
-        <fieldset class="seg" id="fraudRate">
+        <fieldset class="seg" id="fraudRate" hidden>
           <legend>Fraud rate in the data</legend>
           <label><input type="radio" name="rate" value="0.002"><span>0.2%</span></label>
           <label><input type="radio" name="rate" value="0.005" checked><span>0.5%</span></label>
           <label><input type="radio" name="rate" value="0.01"><span>1%</span></label>
           <label><input type="radio" name="rate" value="0.02"><span>2%</span></label>
         </fieldset>
-        <p class="train-status" id="trainStatus" role="status" aria-live="polite">Training…</p>
+        <p class="train-status" id="trainStatus" role="status" aria-live="polite">Loading results…</p>
       </div>
     </section>
 
@@ -64,7 +69,7 @@
           <tbody id="modelRows"></tbody>
         </table>
       </div>
-      <p class="meta">Precision, recall and F1 above use a 0.5 cut-off. PR AUC is the number to compare: a model that guesses scores the fraud rate (<span id="baseline">0.005</span>).</p>
+      <p class="meta"><span id="cutoffNote"></span> PR AUC is the number to compare: a model that guesses scores the fraud rate (<span id="baseline">0.005</span>).</p>
     </section>
 
     <section id="threshold" class="card split" aria-labelledby="thr-h">
@@ -110,13 +115,13 @@
     </section>
 
     <section class="card" aria-labelledby="imp-h">
-      <h2 id="imp-h" class="kicker">What the Random Forest looks at</h2>
+      <h2 id="imp-h" class="kicker">What <span id="impName">the best model</span> relies on</h2>
       <div class="importance" id="importance"></div>
     </section>
   </main>
 
   <footer class="wrap foot">
-    <p>Built with scikit-learn and imbalanced-learn. Scaling and resampling are fitted on training rows only, inside one pipeline, so nothing about the test rows leaks into training. <a href="https://github.com/youssefmoharm/Credit-card-fraud-detector-">Read the code</a>.</p>
+    <p>Built with scikit-learn, imbalanced-learn and XGBoost. Scaling and resampling are fitted on training rows only, inside one pipeline, so nothing about the test rows leaks into training. <a href="https://github.com/youssefmoharm/Credit-card-fraud-detector-">Read the code</a>.</p>
   </footer>
 
   <script src="/app.js" defer></script>
